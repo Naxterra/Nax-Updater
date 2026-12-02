@@ -661,6 +661,7 @@ public sealed partial class MainPage
         row.SetProgress(null);
         row.RunState = UpdateRunState.Preparing;
         row.RunMessage = null;
+        var acceptingProgress = true;
         try
         {
             var cacheRoot = Path.Combine(
@@ -669,6 +670,7 @@ public sealed partial class MainPage
                 "Downloads");
             var transactionProgress = new Progress<UpdateTransactionProgress>(state =>
             {
+                if (!acceptingProgress) return;
                 OperationProgressBar.IsIndeterminate = state.Fraction is null;
                 if (state.Fraction is double fraction)
                 {
@@ -704,6 +706,7 @@ public sealed partial class MainPage
                 row.Source,
                 cacheRoot,
                 transactionProgress, operationCancellation.Token);
+            acceptingProgress = false;
 
             var alreadyUpdated = UpdateTransactionCoordinator.CompletedElsewhere(transaction, row.Source);
             var succeeded = transaction.IsSuccess || alreadyUpdated;
@@ -733,6 +736,7 @@ public sealed partial class MainPage
                     ? InfoBarSeverity.Informational
                     : InfoBarSeverity.Error;
             UpdateBar.IsOpen = true;
+            StatusText.Text = UpdateBar.Title;
             _restartPending = transaction.RequiresRestart;
             _restartRecommended |= transaction.RestartRecommended || transaction.RequiresRestart;
             row.RunState = succeeded ? UpdateRunState.Succeeded
@@ -774,8 +778,10 @@ public sealed partial class MainPage
         }
         catch (Exception exception)
         {
+            acceptingProgress = false;
             // An exception here would end the process in the middle of "Alle aktualisieren".
             ShowUnexpectedFailure(LocalizationService.Format("NotUpdatedTitle", row.Name), exception);
+            StatusText.Text = UpdateBar.Title;
             row.RunState = UpdateRunState.Failed;
             row.RunMessage = UpdateBar.Message;
             _runOutcomes[row.Source.ApplicationIdentity] = (row.RunState, row.RunMessage);
@@ -783,6 +789,7 @@ public sealed partial class MainPage
         }
         finally
         {
+            acceptingProgress = false;
             _waitingForStoreQueue = false;
             _operationCancellation = null;
             StopOperationButton.Visibility = Visibility.Collapsed;

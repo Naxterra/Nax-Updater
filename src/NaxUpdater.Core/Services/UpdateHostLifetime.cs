@@ -10,6 +10,7 @@ public static class UpdateHostLifetime
     private const string DesktopFlag = "--nax-desktop-launch";
     private const string EventPrefix = @"Local\NaxUpdater.DesktopLaunch.";
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const uint ProcessQueryLimitedInformation = 0x00001000;
     private const int JobObjectBasicLimitInformationClass = 2;
     private const int JobObjectBasicProcessIdListClass = 3;
     private const int ErrorMoreData = 234;
@@ -20,15 +21,17 @@ public static class UpdateHostLifetime
         if (!IsProcessInJob(current.Handle, IntPtr.Zero, out var inJob))
             throw new Win32Exception(Marshal.GetLastWin32Error());
         if (!inJob) return false;
-        // On Windows 11, explorer.exe itself can reside in a non-terminating desktop job
-        // (such as JOB_OBJECT_LIMIT_BREAKAWAY_OK), which Start-menu and desktop launches
-        // inherit. Treat only jobs that lack KILL_ON_JOB_CLOSE and directly contain the
-        // desktop shell process as independent; any other job (including nested child jobs
-        // created under a kill-on-close launcher) stays treated as job-bound.
-        return !IsBenignDesktopShellJob();
+        // On Windows 11, explorer.exe either shares a non-terminating desktop job or
+        // (while itself outside any job) launches ShellExecute apps into a per-app
+        // non-terminating PCA/ShellExecute job (JOB_OBJECT_LIMIT_BREAKAWAY_OK). Treat a
+        // job without KILL_ON_JOB_CLOSE as independent only when it directly contains the
+        // desktop shell or when the direct parent is an unbound desktop shell process
+        // (proving no outer kill-on-close ancestor job can exist). All other jobs stay
+        // fail-closed as job-bound.
+        return !IsBenignDesktopShellJob(current.Handle);
     }
 
-    private static bool IsBenignDesktopShellJob()
+    private static bool IsBenignDesktopShellJob(IntPtr currentHandle)
     {
         var querySucceeded = QueryInformationJobObject(
             IntPtr.Zero,
@@ -42,15 +45,48 @@ public static class UpdateHostLifetime
         if (shellWindow == IntPtr.Zero) return false;
         _ = GetWindowThreadProcessId(shellWindow, out var shellPid);
         if (shellPid == 0) return false;
+        var containsShell = ImmediateJobContainsProcess(shellPid);
+        var directChildOfUnboundShell = !containsShell && IsDirectChildOfUnboundProcess(currentHandle, shellPid);
         return !IsJobBoundForQuery(
             inJob: true,
             querySucceeded: true,
             limitFlags: limits.LimitFlags,
-            containsDesktopShell: ImmediateJobContainsProcess(shellPid));
+            containsDesktopShell: containsShell,
+            directChildOfUnboundDesktopShell: directChildOfUnboundShell);
     }
 
-    internal static bool IsJobBoundForQuery(bool inJob, bool querySucceeded, uint limitFlags, bool containsDesktopShell) =>
-        inJob && (!querySucceeded || (limitFlags & JobObjectLimitKillOnJobClose) != 0 || !containsDesktopShell);
+    internal static bool IsJobBoundForQuery(
+        bool inJob,
+        bool querySucceeded,
+        uint limitFlags,
+        bool containsDesktopShell,
+        bool directChildOfUnboundDesktopShell = false) =>
+        inJob && (!querySucceeded || (limitFlags & JobObjectLimitKillOnJobClose) != 0 ||
+                  !(containsDesktopShell || directChildOfUnboundDesktopShell));
+
+    private static bool IsDirectChildOfUnboundProcess(IntPtr currentHandle, uint expectedParentPid)
+    {
+        if (NtQueryInformationProcess(currentHandle, 0, out var basic, Marshal.SizeOf<ProcessBasicInformation>(), out _) != 0)
+            return false;
+        if (basic.ParentProcessId.ToInt64() != expectedParentPid)
+            return false;
+        var parentHandle = OpenProcess(ProcessQueryLimitedInformation, false, expectedParentPid);
+        if (parentHandle == IntPtr.Zero) return false;
+        try
+        {
+            if (!GetProcessTimes(parentHandle, out var parentCreated, out _, out _, out _) ||
+                !GetProcessTimes(currentHandle, out var currentCreated, out _, out _, out _) ||
+                parentCreated > currentCreated)
+            {
+                return false;
+            }
+            return IsProcessInJob(parentHandle, IntPtr.Zero, out var parentInJob) && !parentInJob;
+        }
+        finally
+        {
+            CloseHandle(parentHandle);
+        }
+    }
 
     private static bool ImmediateJobContainsProcess(uint targetPid)
     {
@@ -193,6 +229,14 @@ public static class UpdateHostLifetime
         public uint PriorityClass;
         public uint SchedulingClass;
     }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(IntPtr process, out long creationTime, out long exitTime, out long kernelTime, out long userTime);
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsProcessInJob(IntPtr process, IntPtr job, [MarshalAs(UnmanagedType.Bool)] out bool inJob);

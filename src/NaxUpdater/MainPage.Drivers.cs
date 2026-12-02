@@ -313,6 +313,7 @@ public sealed partial class MainPage
         SetUpdateBusy(true, LocalizationService.Format("RevalidatingUpdate", row.Name));
         OperationProgressBar.Visibility = Visibility.Visible;
         OperationProgressBar.IsIndeterminate = true;
+        var acceptingProgress = true;
         try
         {
             var cacheRoot = Path.Combine(
@@ -321,6 +322,7 @@ public sealed partial class MainPage
                 "DriverDownloads");
             var progress = new Progress<UpdateTransactionProgress>(state =>
             {
+                if (!acceptingProgress) return;
                 OperationProgressBar.IsIndeterminate = state.Fraction is null;
                 if (state.Fraction is double fraction)
                 {
@@ -346,6 +348,7 @@ public sealed partial class MainPage
                 update,
                 cacheRoot,
                 progress);
+            acceptingProgress = false;
             UpdateBar.Title = transaction.IsSuccess
                 ? LocalizationService.Format("DriverUpdatedTitle", row.Name)
                 : transaction.RequiresRestart
@@ -366,10 +369,12 @@ public sealed partial class MainPage
         }
         catch (Exception exception)
         {
+            acceptingProgress = false;
             ShowUnexpectedFailure(LocalizationService.Format("DriverNotUpdatedTitle", row.Name), exception);
         }
         finally
         {
+            acceptingProgress = false;
             var outcomeTitle = UpdateBar.Title;
             var outcomeMessage = UpdateBar.Message;
             var outcomeSeverity = UpdateBar.Severity;

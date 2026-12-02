@@ -184,6 +184,12 @@ internal static class SecurityHardeningRegression
             "A process outside any job must not be reported as job-bound.");
         assert(!UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: true, limitFlags: breakawayOk, containsDesktopShell: true),
             "A non-terminating desktop shell job containing explorer.exe must not be treated as a launcher job.");
+        assert(!UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: true, limitFlags: breakawayOk, containsDesktopShell: false, directChildOfUnboundDesktopShell: true),
+            "A per-app non-terminating ShellExecute/PCA job launched directly by an unbound explorer.exe must not be treated as a launcher job.");
+        assert(UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: true, limitFlags: killOnClose, containsDesktopShell: false, directChildOfUnboundDesktopShell: true),
+            "A kill-on-close job must remain job-bound even when launched directly by explorer.exe.");
+        assert(UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: false, limitFlags: 0, containsDesktopShell: false, directChildOfUnboundDesktopShell: true),
+            "An unreadable job must remain job-bound even when launched directly by explorer.exe.");
         assert(UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: true, limitFlags: killOnClose, containsDesktopShell: true),
             "A kill-on-close job must remain job-bound even if the desktop shell is present.");
         assert(UpdateHostLifetime.IsJobBoundForQuery(inJob: true, querySucceeded: true, limitFlags: 0, containsDesktopShell: false),
