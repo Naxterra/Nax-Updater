@@ -1420,3 +1420,5 @@ en: The complete MSI audio package is protected by MSI's published SHA-256 and R
 de: Das vollständige MSI-Audiopaket wird durch MSIs veröffentlichten SHA-256 und Realteks genauen Authenticode-Herausgeber geprüft. Die mitgelieferte Antwortdatei für die unbeaufsichtigte Installation deaktiviert den automatischen Neustart. Windows muss den Realtek-Treiber auf demselben Audiogerät melden, bevor die Installation bestätigt wird.
 en: The spawned child installer did not finish within the time limit.
 de: Der gestartete Unter-Installer wurde nicht innerhalb der Zeitgrenze abgeschlossen.
+en: The native Microsoft Store update request timed out after 45 seconds.
+de: Die native Microsoft-Store-Updateanfrage hat nach 45 Sekunden das Zeitlimit überschritten.

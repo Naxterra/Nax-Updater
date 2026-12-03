@@ -24,6 +24,7 @@ internal static class SecurityHardeningRegression
         await explicit_official_recipe_outranks_failing_generic_electron_metadata(assert, fixture);
         await current_rows_preserve_latest_version_for_same_release_prefix_and_comma_versions(assert);
         await silent_bootstrapper_installer_waits_for_spawned_child_installer_processes(assert, fixture);
+        await store_queue_apply_falls_back_to_restart_when_start_query_times_out(assert);
     }
 
     private static void programdata_protected_subfolder_is_accepted_despite_ancestor_write_attributes(
@@ -517,6 +518,40 @@ internal static class SecurityHardeningRegression
             rebootStart, CancellationToken.None, interactive: false, installerWorkspace: work, waitForChildInstallers: true);
         assert(rebootResult.IsSuccess && rebootResult.ExitCode == 3010,
             $"Expected child reboot exit code 3010 to propagate, got IsSuccess={rebootResult.IsSuccess}, ExitCode={rebootResult.ExitCode}.");
+    }
+
+    private static async Task store_queue_apply_falls_back_to_restart_when_start_query_times_out(Action<bool, string> assert)
+    {
+        var client = new TimeoutStartQueueClient();
+        var service = new NativeStoreUpdateService(client, (_, _) => throw new InvalidOperationException(), (_, _) => Task.CompletedTask);
+        var prepared = await service.PrepareQueueAsync(new("9PLM9XGG6VKS", "OpenAI.Codex_2p2nqsd0c76g0", "26.1123.12889.0"), CancellationToken.None);
+        var result = await prepared.Apply(null, CancellationToken.None);
+        assert(result.IsSuccess && client.StartAttempts == 1 && client.Restarts == 1,
+            $"Expected StartQueuedUpdateAsync timeout to fall back cleanly to Restart(), got IsSuccess={result.IsSuccess}, StartAttempts={client.StartAttempts}, Restarts={client.Restarts}.");
+    }
+
+    private sealed class TimeoutStartQueueClient : INativeStoreUpdateClient, INativeStoreUpdateItem
+    {
+        public int StartAttempts { get; private set; }
+        public int Restarts { get; private set; }
+        private Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallState _state =
+            Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallState.ReadyToDownload;
+        public string ProductId => "9PLM9XGG6VKS";
+        public string PackageFamilyName => "OpenAI.Codex_2p2nqsd0c76g0";
+        public Task<INativeStoreUpdateItem?> GetQueueItemAsync(string family, CancellationToken token) => Task.FromResult<INativeStoreUpdateItem?>(this);
+        public Task<INativeStoreUpdateItem?> FindPausedUpdateAsync(StoreProductIdentity package, CancellationToken token) => Task.FromResult<INativeStoreUpdateItem?>(null);
+        public Task<INativeStoreUpdateItem?> StartUpdateAsync(PublishedStorePackage package, CancellationToken token) => throw new InvalidOperationException();
+        public Task<INativeStoreUpdateItem?> StartQueuedUpdateAsync(StoreProductIdentity package, CancellationToken token)
+        {
+            StartAttempts++;
+            return Task.FromException<INativeStoreUpdateItem?>(new TimeoutException("Timed out"));
+        }
+        public void Restart()
+        {
+            Restarts++;
+            _state = Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallState.Completed;
+        }
+        public NativeStoreItemState Status() => new(_state, 0, _state == Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallState.Completed ? 1.0 : 0.0);
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

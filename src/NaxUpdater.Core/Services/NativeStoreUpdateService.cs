@@ -143,7 +143,15 @@ public sealed class NativeStoreUpdateService : INativeStoreUpdateService
                 // keeps the item's original no-forced-shutdown options, so a package
                 // service (a packaged background service) keeps it failing with
                 // ERROR_PACKAGES_IN_USE. Re-request it with the approved apply options.
-                var forced = await _client.StartQueuedUpdateAsync(identity, cancellation);
+                INativeStoreUpdateItem? forced;
+                try
+                {
+                    forced = await _client.StartQueuedUpdateAsync(identity, cancellation);
+                }
+                catch (TimeoutException)
+                {
+                    forced = null;
+                }
                 if (forced is not null)
                 {
                     ValidateIdentity(forced, identity);
@@ -395,12 +403,16 @@ internal sealed class NativeStoreUpdateClient : INativeStoreUpdateClient
                 package.ProductId, package.SkuId, "", "", NativeStoreUpdateService.QueryOptions(apply)).AsTask(deadline.Token),
                 CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             AppInstallItem? item;
-            try { item = apply ? await query : await query.WaitAsync(TimeSpan.FromSeconds(20), token); }
+            var queryTimeout = apply ? TimeSpan.FromSeconds(45) : TimeSpan.FromSeconds(20);
+            try { item = await query.WaitAsync(queryTimeout, token); }
             catch (TimeoutException)
             {
-                if (!apply) { Interlocked.Exchange(ref _searchUnresponsiveSetAt, System.Diagnostics.Stopwatch.GetTimestamp()); deadline.Cancel(); }
+                deadline.Cancel();
+                if (!apply) { Interlocked.Exchange(ref _searchUnresponsiveSetAt, System.Diagnostics.Stopwatch.GetTimestamp()); }
                 _ = query.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-                throw new TimeoutException("The native Microsoft Store update query exceeded 20 seconds. The scan will not repeat the same stalled service request for every app.");
+                throw new TimeoutException(apply
+                    ? "The native Microsoft Store update request timed out after 45 seconds."
+                    : "The native Microsoft Store update query exceeded 20 seconds. The scan will not repeat the same stalled service request for every app.");
             }
             finally { lock (_queueGate) { _queueSnapshotAt = 0; } } // Recheck queue races after a query.
             return item is null ? null : new Item(item, manager);

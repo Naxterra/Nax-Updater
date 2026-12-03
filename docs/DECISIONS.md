@@ -2,6 +2,12 @@
 
 Why Nax-Updater works the way it does. Newest first; every release adds its decisions here and updates [DESIGN.md](DESIGN.md). Each entry names the decision, the evidence that led to it, and what was rejected.
 
+## 0.17.88 (2026-12-03)
+
+**Let `Stop waiting (Store keeps running)` skip only the stalled Store app instead of aborting `Update All`, and include skipped items in the batch summary count.** Clicking `StopOperationButton` while waiting on a stalled Microsoft Store queue item previously set `_stopBatch = true`, aborting the rest of `Update All` and skipping all remaining apps. `StopOperationButton_Click` now cancels only the current Store queue wait when `_waitingForStoreQueue` is active so `Update All` continues to the remaining items, and `UpdateAllButton_Click` reports `failed + skipped` in `MassUpdateCompleteMessage`.
+
+**Bound `SearchForUpdatesAsync` during Store queue apply and fall back cleanly to `Restart()` on timeout.** `NativeStoreUpdateClient.QueryAsync` previously had no timeout when `apply == true`, allowing a stalled Microsoft Store broker call to hang past the 3-minute stall guard. Apply queries now time out after 45 seconds, and `PrepareQueueAsync` falls back to `current.Restart()` when `StartQueuedUpdateAsync` times out.
+
 ## 0.17.87 (2026-12-02)
 
 **Recognize Windows 11 per-app ShellExecute/PCA jobs launched directly by an unbound `explorer.exe`.** On Windows 11, `explorer.exe` itself runs outside any job (`InJob = false`), yet processes launched through `ShellExecute` (including Start Menu launches and `LaunchThroughDesktop` detachments) are placed in a per-app non-terminating PCA/ShellExecute job (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`, without `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) that does not contain `explorer.exe` in its process list. `UpdateHostLifetime.IsBenignDesktopShellJob` previously checked only whether `explorer.exe` was a member of the immediate job, causing detached launches to remain flagged as job-bound and blocking updates to running applications such as WhatsApp. `IsBenignDesktopShellJob` now also accepts a non-terminating immediate job when the direct parent process is verified by PID and creation time to be `explorer.exe` and `explorer.exe` itself is outside any job, proving no outer kill-on-close ancestor job can exist.

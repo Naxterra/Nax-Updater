@@ -621,17 +621,20 @@ public sealed partial class MainPage
                     }
                 }
             }
+            var skipped = 0;
             foreach (var row in queue.Where(static row => row.RunState == UpdateRunState.Queued))
             {
                 row.RunState = UpdateRunState.Skipped;
                 _runOutcomes[row.Source.ApplicationIdentity] = (UpdateRunState.Skipped, null);
+                skipped++;
             }
+            var unfinished = failed + skipped;
             if (!_closeWhenIdle && _pendingLanguage is null)
                 await RescanAfterChangeAsync();
             UpdateBar.Title = LocalizationService.Get("MassUpdateCompleteTitle");
-            UpdateBar.Message = LocalizationService.Format("MassUpdateCompleteMessage", completed, failed) +
+            UpdateBar.Message = LocalizationService.Format("MassUpdateCompleteMessage", completed, unfinished) +
                 (_restartRecommended ? Environment.NewLine + LocalizationService.Get("MassUpdateRestartRecommended") : string.Empty);
-            UpdateBar.Severity = failed == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+            UpdateBar.Severity = unfinished == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
             UpdateBar.IsOpen = true;
         }
         finally
@@ -802,10 +805,15 @@ public sealed partial class MainPage
 
     private async void StopOperationButton_Click(object sender, RoutedEventArgs e)
     {
-        _stopBatch = true;
         StopOperationButton.IsEnabled = false;
         if (_waitingForStoreQueue && _operationCancellation is { } cancellation)
+        {
+            // "Stop waiting (Store keeps running)" skips waiting on the current stalled
+            // Store queue item so Update All can continue with remaining applications.
             await cancellation.CancelAsync();
+            return;
+        }
+        _stopBatch = true;
     }
 
     private async Task<UpdateCheckResult?> RevalidateUpdateAsync(
