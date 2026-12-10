@@ -14,6 +14,9 @@ internal static class DriverSourceRegression
 {
     internal static string IntelPage(string id, string version) =>
         $"<meta content='https://www.intel.cn/content/www/cn/zh/download/{id}/fixture.html' property='og:url'><meta content='{version}' name='DownloadVersion'>";
+    internal static string IntelAemPage(string id, string version, string? sectionId = null, string ogUrl = "https://www.intel.com/content/www/cn/zh/download-center/dc-page-placeholder.html") =>
+        $"<meta property='og:url' content='{ogUrl}'><link rel='canonical' href='https://www.intel.com/content/www/cn/zh/download/{id}/fixture.html'>" +
+        $"<div class='cmp-teaser__info-section'><span class='cmp-teaser__required-info'>Version {version}</span><span class='cmp-teaser__required-info'>October 16, 2026</span><span class='cmp-teaser__required-info'>ID #{sectionId ?? id}</span></div>";
     private static InstalledHardwareDriver Driver(string hardware = @"PCI\VEN_8086&DEV_15BC") =>
         new("fixture", "Fixture", "System", "Intel", "Intel", "12.19.2.63", null, hardware, null);
     private static HttpResponseMessage Html(string html) => new(HttpStatusCode.OK) { Content = new StringContent(html) };
@@ -41,6 +44,46 @@ internal static class DriverSourceRegression
         assert(ManufacturerDriverService.IntelReleaseVersion(IntelPage("682431", "2618.9.30.0"), "19347") is null &&
                ManufacturerDriverService.IntelReleaseVersion("Verify your browser 10.1.20658.8883", "19347") is null,
             "An unrelated Intel download or challenge page established the requested release.");
+        assert(ManufacturerDriverService.IntelReleaseVersion(IntelAemPage("727998", "31.3"), "727998") == "31.3" &&
+               ManufacturerDriverService.IntelReleaseVersion(IntelAemPage("727998", "31.3", sectionId: "99999"), "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(IntelAemPage("99999", "31.3", sectionId: "727998"), "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(IntelAemPage("727998", "31.3", ogUrl: "https://www.intel.com/content/www/us/en/download/99999/other.html"), "727998") is null,
+            "Intel's newer AEM Download Center template did not enforce both canonical and section download-ID verification.");
+        assert(ManufacturerDriverService.IntelReleaseVersion(
+                   "<link rel='canonical' href='https://www.intel.com/content/www/cn/zh/download/727998/fixture.html'>" +
+                   "<div class='cmp-teaser__info-section'><div class='wrap'><span class='cmp-teaser__required-info'><span>版本</span> 31.3</span></div><span class='cmp-teaser__required-info'>ID #727998</span></div>", "727998") == "31.3" &&
+               ManufacturerDriverService.IntelReleaseVersion(
+                   "<link rel='canonical' href='https://www.intel.com/content/www/cn/zh/download/727998/fixture.html'>" +
+                   "<div class='cmp-teaser__info-section'><span class='cmp-teaser__required-info'>Version 31.3</span><span class='cmp-teaser__required-info'>ID #727998</span><span class='cmp-teaser__required-info'>ID #99999</span></div>", "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(
+                   "<link rel='canonical' href='https://www.intel.com/content/www/cn/zh/download/727998/fixture.html'>" +
+                   "<div class='cmp-teaser__info-section'><div><span class='cmp-teaser__required-info'>Version 31.3</span><span class='cmp-teaser__required-info'>ID #727998</span></div><span class='cmp-teaser__required-info'>Version 32.0</span></div>", "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(
+                   IntelPage("727998", "31.3") + "<link rel='canonical' href='https://www.intel.com/content/www/us/en/download/99999/other.html'>", "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(
+                   IntelPage("727998", "31.3") + "<meta name='DownloadVersion' content='99.0'>", "727998") is null &&
+               ManufacturerDriverService.IntelReleaseVersion(
+                   "<link rel='canonical' href='https://www.intel.com/content/www/cn/zh/download/727998/fixture.html'>" +
+                   "<div data-class='cmp-teaser__info-section'><span class='cmp-teaser__required-info'>Version 31.3</span><span class='cmp-teaser__required-info'>ID #727998</span></div>", "727998") is null,
+            "IntelReleaseVersion failed on nested AEM markup, conflicting IDs/versions, canonical conflicts, or data-* attribute spoofing.");
+        var fallbackHosts = new List<string>();
+        var fallbackRetries = 0;
+        using var primary503 = new HttpClient(new Handler((r, _) =>
+        {
+            fallbackHosts.Add(r.RequestUri!.Host);
+            if (r.RequestUri.Host == "www.intel.com")
+            {
+                var busy = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                busy.Headers.RetryAfter = new(TimeSpan.FromSeconds(5));
+                return Task.FromResult(busy);
+            }
+            return Task.FromResult(Html(IntelAemPage("19347", "10.1.20658.8883")));
+        }));
+        var fallbackAfter503 = await new ManufacturerDriverService(primary503) { RetryDelay = (_, _) => { fallbackRetries++; return Task.CompletedTask; } }
+            .CheckIntelChipsetPackageAsync(Driver(), default, "10.1.20658.8883");
+        assert(fallbackAfter503.IsLiveChecked && fallbackAfter503.Status == ManufacturerDriverStatus.Current &&
+               fallbackRetries == 0 && fallbackHosts.SequenceEqual(["www.intel.com", "www.intel.cn"]),
+            "A transient 503 on Intel's primary page retried instead of falling back immediately to the regional page.");
         using var mismatch = new HttpClient(new Handler((_, _) => Task.FromResult(Html(IntelPage("99999", "99.0.0.0")))));
         var denied = await new ManufacturerDriverService(mismatch).CheckIntelChipsetPackageAsync(Driver(), default, "1.0.0.0");
         assert(denied.HasCheckIssue && !denied.IsLiveChecked && denied.ExecutableUpdate is null, "Wrong-product fallback metadata created a driver offer.");

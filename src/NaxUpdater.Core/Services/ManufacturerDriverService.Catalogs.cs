@@ -18,7 +18,7 @@ public sealed partial class ManufacturerDriverService
         deadline.CancelAfter(RequestTimeout);
         try
         {
-            var body = await GetStringAsync(source, deadline.Token);
+            var body = await GetStringAsync(source, deadline.Token, allowTransientRetry: false);
             if (validate(body)) return body;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }

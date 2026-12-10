@@ -670,23 +670,52 @@ public sealed partial class ManufacturerDriverService(HttpClient httpClient, Kyo
     // only its own driver instead of holding all of them past the scan's
     // per-source limit (the app's HttpClient waits up to 30 seconds).
     internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    internal Func<TimeSpan, CancellationToken, Task> RetryDelay { get; init; } = Task.Delay;
 
-    private async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
+    private static bool IsTransientStatus(HttpStatusCode status) => status is
+        HttpStatusCode.TooManyRequests or
+        HttpStatusCode.BadGateway or
+        HttpStatusCode.ServiceUnavailable or
+        HttpStatusCode.GatewayTimeout;
+
+    private async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken, bool allowTransientRetry = true)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(RequestTimeout);
-        try
+        var maxAttempts = allowTransientRetry ? 3 : 1;
+        for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd(AppVersion.UserAgent);
-            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            response.EnsureSuccessStatusCode();
-            return await HttpBodyLimit.ReadStringAsync(response.Content, timeout.Token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RequestTimeout);
+            TimeSpan retryAfter;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                request.Headers.UserAgent.ParseAdd(AppVersion.UserAgent);
+                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (attempt + 1 < maxAttempts && IsTransientStatus(response.StatusCode))
+                {
+                    retryAfter = ComputeRetryDelay(response, attempt);
+                }
+                else
+                {
+                    response.EnsureSuccessStatusCode();
+                    return await HttpBodyLimit.ReadStringAsync(response.Content, timeout.Token);
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"{uri.Host} did not respond within {RequestTimeout.TotalSeconds:0} seconds.");
+            }
+            await RetryDelay(retryAfter, cancellationToken);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException($"{uri.Host} did not respond within {RequestTimeout.TotalSeconds:0} seconds.");
-        }
+    }
+
+    private static TimeSpan ComputeRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        var requested = response.Headers.RetryAfter?.Delta
+            ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+        if (requested is { } delay && delay > TimeSpan.Zero)
+            return delay > TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : delay;
+        return TimeSpan.FromMilliseconds(500 * (attempt + 1));
     }
 
     private static IReadOnlyList<InstalledHardwareDriver> ReadInstalledDrivers(ICollection<string> issues)

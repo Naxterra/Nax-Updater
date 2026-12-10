@@ -41,6 +41,91 @@ internal static class NvidiaSeriesRegression
         var current = await new ManufacturerDriverService(http).CheckNvidiaAsync(driver with { InstalledVersion = "32.0.16.2101" }, CancellationToken.None);
         assert(current is { Status: ManufacturerDriverStatus.Current, AvailableVersion: "621.01" },
             $"The installed 621.01 was not current against NVIDIA's 621.01: {current.Status} · {current.AvailableVersion}");
+
+        // nvidia_transient_503_recovers_on_retry_while_404_fails_immediately: NVIDIA's edge
+        // intermittently returns a single HTTP 503; GetStringAsync must retry transient 503s
+        // without retrying permanent 404 errors.
+        var flakyHandler = new FlakyRespond(pages, failQuery: "psid=131&pfid=1065", failStatus: HttpStatusCode.ServiceUnavailable, failCount: 2);
+        using var flakyHttp = new HttpClient(flakyHandler);
+        var retries = 0;
+        var recovered = await new ManufacturerDriverService(flakyHttp) { RetryDelay = (_, _) => { retries++; return Task.CompletedTask; } }
+            .CheckNvidiaAsync(driver with { InstalledVersion = "32.0.16.2101" }, CancellationToken.None);
+        assert(recovered is { Status: ManufacturerDriverStatus.Current, AvailableVersion: "621.01" } && retries == 2,
+            $"Transient NVIDIA HTTP 503 did not recover after retries: {recovered.Status} · retries={retries} · {recovered.Message}");
+
+        var notFoundHandler = new FlakyRespond(pages, failQuery: "TypeID=2", failStatus: HttpStatusCode.NotFound, failCount: 5);
+        using var notFoundHttp = new HttpClient(notFoundHandler);
+        var notFoundRetries = 0;
+        var failed = await new ManufacturerDriverService(notFoundHttp) { RetryDelay = (_, _) => { notFoundRetries++; return Task.CompletedTask; } }
+            .CheckNvidiaAsync(driver, CancellationToken.None);
+        assert(failed.Status == ManufacturerDriverStatus.Error && notFoundRetries == 0 && notFoundHandler.FailureHits == 1,
+            $"Permanent HTTP 404 was retried unexpectedly: retries={notFoundRetries}, hits={notFoundHandler.FailureHits}.");
+
+        // nvidia_transient_exhaustion_clamps_retry_after_and_does_not_retry_timeout: three
+        // consecutive 503s fail after 2 retries, Retry-After deltas above 5s clamp to 5s,
+        // and request timeouts fail on the first attempt without retrying.
+        var exhaustedHandler = new FlakyRespond(pages, failQuery: "TypeID=2", failStatus: HttpStatusCode.ServiceUnavailable, failCount: 5,
+            retryAfterDelta: TimeSpan.FromSeconds(30));
+        using var exhaustedHttp = new HttpClient(exhaustedHandler);
+        var delays = new List<TimeSpan>();
+        var exhausted = await new ManufacturerDriverService(exhaustedHttp) { RetryDelay = (d, _) => { delays.Add(d); return Task.CompletedTask; } }
+            .CheckNvidiaAsync(driver, CancellationToken.None);
+        assert(exhausted.Status == ManufacturerDriverStatus.Error && exhaustedHandler.FailureHits == 3 &&
+               delays.Count == 2 && delays.All(d => d == TimeSpan.FromSeconds(5)),
+            $"Transient 503 exhaustion or Retry-After clamping failed: hits={exhaustedHandler.FailureHits}, delays=[{string.Join(",", delays)}].");
+
+        var rateLimitedHandler = new FlakyRespond(pages, failQuery: "TypeID=2", failStatus: HttpStatusCode.TooManyRequests, failCount: 1,
+            retryAfterDate: DateTimeOffset.UtcNow.AddSeconds(60));
+        using var rateLimitedHttp = new HttpClient(rateLimitedHandler);
+        var dateDelays = new List<TimeSpan>();
+        var recoveredFrom429 = await new ManufacturerDriverService(rateLimitedHttp) { RetryDelay = (d, _) => { dateDelays.Add(d); return Task.CompletedTask; } }
+            .CheckNvidiaAsync(driver with { InstalledVersion = "32.0.16.2101" }, CancellationToken.None);
+        assert(recoveredFrom429 is { Status: ManufacturerDriverStatus.Current, AvailableVersion: "621.01" } &&
+               dateDelays.Count == 1 && dateDelays[0] == TimeSpan.FromSeconds(5),
+            $"HTTP 429 with HTTP-date Retry-After did not clamp and recover: {recoveredFrom429.Status}, delays=[{string.Join(",", dateDelays)}].");
+
+        var timeoutHits = 0;
+        var timeoutRetries = 0;
+        using var timeoutHttp = new HttpClient(new TimeoutRespond(() => timeoutHits++));
+        var timedOut = await new ManufacturerDriverService(timeoutHttp)
+        {
+            RequestTimeout = TimeSpan.FromMilliseconds(40),
+            RetryDelay = (_, _) => { timeoutRetries++; return Task.CompletedTask; }
+        }.CheckNvidiaAsync(driver, CancellationToken.None);
+        assert(timedOut.Status == ManufacturerDriverStatus.Error && timeoutHits == 1 && timeoutRetries == 0,
+            $"Request timeout retried unexpectedly: hits={timeoutHits}, retries={timeoutRetries}.");
+    }
+
+    private sealed class TimeoutRespond(Action onHit) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            onHit();
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    private sealed class FlakyRespond(Dictionary<string, string> pages, string failQuery, HttpStatusCode failStatus, int failCount,
+        TimeSpan? retryAfterDelta = null, DateTimeOffset? retryAfterDate = null) : HttpMessageHandler
+    {
+        public int FailureHits { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var uri = request.RequestUri!;
+            if (uri.Query.Contains(failQuery, StringComparison.Ordinal) && FailureHits < failCount)
+            {
+                FailureHits++;
+                var response = new HttpResponseMessage(failStatus) { RequestMessage = request };
+                if (retryAfterDelta is { } delta) response.Headers.RetryAfter = new(delta);
+                else if (retryAfterDate is { } date) response.Headers.RetryAfter = new(date);
+                return Task.FromResult(response);
+            }
+            var body = pages.FirstOrDefault(p => uri.AbsolutePath == p.Key || uri.Query.Contains(p.Key, StringComparison.Ordinal)).Value;
+            return Task.FromResult(body is null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request }
+                : new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(body) });
+        }
     }
 
     private static string Service(params (string Id, string Version, string Beta, string Studio)[] drivers) =>
