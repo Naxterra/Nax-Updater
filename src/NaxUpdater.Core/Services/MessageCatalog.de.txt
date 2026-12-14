@@ -1091,6 +1091,8 @@ en: WinGet does not track a resolvable installed version for this package, so it
 de: WinGet kennt für dieses Paket keine auflösbare installierte Version, deshalb ist seine Updatemeldung nicht verlässlich.
 en: WinGet fallback catalog
 de: WinGet-Ausweichkatalog
+en: WinGet portable package ID
+de: WinGet-Portable-Paket-ID
 en: WinGet reports a newer release but no applicable upgrade for this installation.
 de: WinGet meldet ein neueres Release, aber kein passendes Update für diese Installation.
 en: Windows Installer (MSI)

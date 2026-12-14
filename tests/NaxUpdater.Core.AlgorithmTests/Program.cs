@@ -532,7 +532,7 @@ try
     await OfficialSiteRegression.RunAsync(Assert);
     await SnagitHistoryRegression.RunAsync(Assert);
     CollectionRefreshRegression.Run(Assert);
-    WingetRegistrationRefreshRegression.Run(Assert);
+    await WingetRegistrationRefreshRegression.RunAsync(Assert, fixture);
     await StagedRolloutRegression.RunAsync(Assert, fixture);
     await NvidiaSeriesRegression.RunAsync(Assert);
     SupersededRegistrationRegression.Run(Assert);

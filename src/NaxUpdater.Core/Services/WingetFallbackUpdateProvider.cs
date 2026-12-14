@@ -287,6 +287,34 @@ public sealed partial class WingetFallbackUpdateProvider(
                 }
             }
 
+            var portablePackageId = WingetPortablePackageId(application);
+            if (!string.IsNullOrWhiteSpace(portablePackageId))
+            {
+                using var portableCommand = connection.CreateCommand();
+                portableCommand.CommandText = """
+                    SELECT p.id, p.name, p.moniker, p.latest_version
+                    FROM packages p
+                    WHERE lower(p.id) = lower($packageId)
+                    ORDER BY p.id
+                    """;
+                portableCommand.Parameters.AddWithValue("$packageId", portablePackageId);
+                using var portableReader = portableCommand.ExecuteReader();
+                CatalogIdentity? portableIdentity = null;
+                while (portableReader.Read())
+                {
+                    if (portableIdentity is not null)
+                    {
+                        portableIdentity = null;
+                        break;
+                    }
+                    portableIdentity = ReadIdentity(portableReader, "WinGet portable package ID");
+                }
+                if (portableIdentity is not null)
+                {
+                    return portableIdentity;
+                }
+            }
+
             var upgradeCode = UpgradeCode(application);
             var upgradeNames = CatalogNameCandidates(application).ToArray();
             if (!string.IsNullOrWhiteSpace(upgradeCode) && upgradeNames.Length > 0)
@@ -665,6 +693,32 @@ public sealed partial class WingetFallbackUpdateProvider(
             }
         }
         return null;
+    }
+
+    internal static string? WingetPortablePackageId(InstalledApplication application)
+    {
+        const string suffix = "_" + WingetPackageService.OfficialSourceId;
+        string? matched = null;
+        foreach (var evidence in application.Evidence.Where(static item => item.Label == "Uninstall registry" && item.Verified))
+        {
+            var separator = evidence.Value.LastIndexOf(" · ", StringComparison.Ordinal);
+            var key = separator >= 0 ? evidence.Value[(separator + 3)..].Trim() : evidence.Value.Trim();
+            if (!key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var packageId = key[..^suffix.Length];
+            if (!IsSafeRegisteredProductCode(packageId) || !packageId.Contains('.'))
+            {
+                continue;
+            }
+            if (matched is not null && !matched.Equals(packageId, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            matched = packageId;
+        }
+        return matched;
     }
 
     private static bool IsSafeRegisteredProductCode(string value) =>
