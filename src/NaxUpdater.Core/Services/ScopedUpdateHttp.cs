@@ -45,6 +45,24 @@ internal static class ScopedUpdateHttp
         }
     }
 
+    internal static async Task<Uri> ResolveRedirectAsync(
+        HttpClient client, Uri uri, IReadOnlySet<string> hosts, CancellationToken token)
+    {
+        if (!IsPublicHttps(uri) || !hosts.Contains(uri.IdnHost))
+            throw new HttpRequestException("The update metadata URL is outside its configured HTTPS origins.");
+        using var request = new HttpRequestMessage(HttpMethod.Head, uri);
+        request.Headers.UserAgent.ParseAdd("NaxUpdater");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect) ||
+            response.Headers.Location is not { } location ||
+            !Uri.TryCreate(uri, location, out var next))
+            throw new HttpRequestException("The update metadata returned an invalid redirect.");
+        if (!IsPublicHttps(next) || !hosts.Contains(next.IdnHost))
+            throw new HttpRequestException("The update metadata URL is outside its configured HTTPS origins.");
+        return next;
+    }
+
     private static async ValueTask<Stream> ConnectPublicAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {
         var endpoint = context.DnsEndPoint;

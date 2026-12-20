@@ -614,6 +614,28 @@
       "currentUserInstallerArguments": [ "/S" ],
       "runningProcessNames": [ "Antigravity" ],
       "requiresElevation": false
+    },
+    {
+      "id": "EpicGames.EpicGamesLauncher",
+      "displayNamePattern": "^Epic Games Launcher$",
+      "publisherContains": "Epic Games",
+      "scope": "CurrentUser",
+      "versionUrl": "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherSetup-x86_64.exe",
+      "versionFromRedirect": true,
+      "versionPattern": "^(?<url>https://content-download-egs\\.distro\\.on\\.epicgames\\.com/Builds/EGLv2/(?<version>[0-9]+(?:\\.[0-9]+)+)(?:%2[Bb]|\\+)[0-9A-Za-z._-]+/Windows/EpicGamesLauncherSetup\\.exe)(?:\\?.*)?$",
+      "downloadUrl": "{url}",
+      "fileName": "EpicGamesLauncherSetup-{version}.exe",
+      "releaseNotesUrl": "https://launcher.epicgames.com/",
+      "expectedSigner": "Epic Games Inc.",
+      "signatureOnly": true,
+      "verifyInstallerVersion": true,
+      "allowedHosts": [ "content-download-egs.distro.on.epicgames.com" ],
+      "architecture": "x64",
+      "installerKind": "DownloadedExe",
+      "installerArguments": [ "--silent" ],
+      "currentUserInstallerArguments": [ "--silent" ],
+      "runningProcessNames": [ "EpicGamesLauncher" ],
+      "requiresElevation": false
     }
   ]
 }

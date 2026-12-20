@@ -17,7 +17,13 @@ public sealed class OfficialSiteRecipe
     public string Id { get; init; } = string.Empty;
     public string DisplayNamePattern { get; init; } = string.Empty;
     public string? PublisherContains { get; init; }
+    // Restricts matching to a specific installation scope when machine-wide and per-user
+    // editions of the same product use different installers or version lines.
+    [JsonConverter(typeof(JsonStringEnumConverter<InstallScope>))]
+    public InstallScope? Scope { get; init; }
     public string VersionUrl { get; init; } = string.Empty;
+    // Reads the version from a single HTTPS HEAD redirect Location instead of the response body.
+    public bool VersionFromRedirect { get; init; }
     // Matched against the whole document; every match is a candidate and the
     // highest version wins. Named groups: version (required), hash, url, others.
     public string VersionPattern { get; init; } = string.Empty;

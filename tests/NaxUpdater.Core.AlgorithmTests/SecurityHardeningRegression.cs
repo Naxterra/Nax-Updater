@@ -25,6 +25,7 @@ internal static class SecurityHardeningRegression
         await current_rows_preserve_latest_version_for_same_release_prefix_and_comma_versions(assert);
         await silent_bootstrapper_installer_waits_for_spawned_child_installer_processes(assert, fixture);
         await store_queue_apply_falls_back_to_restart_when_start_query_times_out(assert);
+        await epic_games_official_redirect_recipe_resolves_per_user_updates_and_rejects_untrusted_redirects(assert);
     }
 
     private static void programdata_protected_subfolder_is_accepted_despite_ancestor_write_attributes(
@@ -528,6 +529,73 @@ internal static class SecurityHardeningRegression
         var result = await prepared.Apply(null, CancellationToken.None);
         assert(result.IsSuccess && client.StartAttempts == 1 && client.Restarts == 1,
             $"Expected StartQueuedUpdateAsync timeout to fall back cleanly to Restart(), got IsSuccess={result.IsSuccess}, StartAttempts={client.StartAttempts}, Restarts={client.Restarts}.");
+    }
+
+    private static async Task epic_games_official_redirect_recipe_resolves_per_user_updates_and_rejects_untrusted_redirects(Action<bool, string> assert)
+    {
+        var catalog = await UpdateProviderCatalogLoader.LoadAsync(Path.Combine(AppContext.BaseDirectory, "Configuration/update-providers.json"));
+        var recipe = catalog.Official.Single(r => r.Id == "EpicGames.EpicGamesLauncher");
+        var redirectTarget = new Uri("https://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/0.139.0%2Bg4a988bb/Windows/EpicGamesLauncherSetup.exe?launcherfilename=EpicGamesLauncherSetup.exe");
+        var methods = new List<HttpMethod>();
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            methods.Add(request.Method);
+            var response = new HttpResponseMessage(HttpStatusCode.SeeOther);
+            response.Headers.Location = redirectTarget;
+            return response;
+        }));
+        var provider = new OfficialSiteUpdateProvider(http, recipe);
+
+        var perUserApp = new InstalledApplication("fixture:epic-v2", "Epic Games Launcher", "Epic Games, Inc.",
+            "0.137.0+gee72a20", "0.137.0+gee72a20", "fixture", Environment.ProcessPath, "fixture", null, null,
+            InstallScope.CurrentUser, ManagementMode.Registry, ConfidenceLevel.High, false, [], null, []);
+        var machineApp = perUserApp with
+        {
+            Identity = "fixture:epic-v1",
+            InstalledVersion = "1.3.210.0",
+            NormalizedVersion = "1.3.210.0",
+            Scope = InstallScope.Machine
+        };
+        assert(provider.CanHandle(perUserApp) && !provider.CanHandle(machineApp),
+            "Epic Games Launcher v2 recipe must match CurrentUser installs and skip Machine installs.");
+
+        var available = await provider.CheckAsync(perUserApp, CancellationToken.None);
+        assert(methods.Count == 1 && methods[0] == HttpMethod.Head,
+            "Redirect-based version lookup must issue a HEAD request instead of downloading the installer.");
+        assert(available.Status == UpdateStatus.Available &&
+               available.AvailableVersion == "0.139.0" &&
+               available.IsInstallable &&
+               available.ExecutionPlan is
+               {
+                   ExpectedSigner: "Epic Games Inc.",
+                   SignatureOnly: true,
+                   ExpectedInstallerVersion: "0.139.0",
+                   RequiresElevation: false,
+                   DownloadUri.AbsoluteUri: "https://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/0.139.0%2Bg4a988bb/Windows/EpicGamesLauncherSetup.exe"
+               } &&
+               available.ExecutionPlan.Arguments.SequenceEqual(["--silent"]),
+            $"Unexpected Epic Games Launcher official update result: status={available.Status}, version={available.AvailableVersion}, message={available.Message}");
+
+        var current = await provider.CheckAsync(
+            perUserApp with { InstalledVersion = "0.139.0+g4a988bb", NormalizedVersion = "0.139.0+g4a988bb" },
+            CancellationToken.None);
+        assert(current.Status == UpdateStatus.Current && current.AvailableVersion == "0.139.0",
+            $"Expected Current for matching Epic v2 version with build metadata, got {current.Status} ({current.AvailableVersion}).");
+
+        using var untrustedHttp = new HttpClient(new StubHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.SeeOther);
+            response.Headers.Location = new Uri("https://evil.example/Builds/EGLv2/0.140.0%2Bg1234567/Windows/EpicGamesLauncherSetup.exe");
+            return response;
+        }));
+        var untrusted = await new OfficialSiteUpdateProvider(untrustedHttp, recipe).CheckAsync(perUserApp, CancellationToken.None);
+        assert(untrusted.Status == UpdateStatus.Error,
+            $"Untrusted redirect host must fail closed, got {untrusted.Status}.");
+
+        using var noRedirectHttp = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+        var noRedirect = await new OfficialSiteUpdateProvider(noRedirectHttp, recipe).CheckAsync(perUserApp, CancellationToken.None);
+        assert(noRedirect.Status == UpdateStatus.Error,
+            $"Non-redirect response on VersionFromRedirect recipe must fail closed, got {noRedirect.Status}.");
     }
 
     private sealed class TimeoutStartQueueClient : INativeStoreUpdateClient, INativeStoreUpdateItem

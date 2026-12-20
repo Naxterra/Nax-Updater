@@ -21,6 +21,7 @@ public sealed class OfficialSiteUpdateProvider(HttpClient httpClient, OfficialSi
 
     public bool CanHandle(InstalledApplication application) =>
         NameMatch(application) is not null &&
+        (recipe.Scope is null || application.Scope == recipe.Scope) &&
         (string.IsNullOrWhiteSpace(recipe.PublisherContains) ||
          application.Publisher?.Contains(recipe.PublisherContains, StringComparison.OrdinalIgnoreCase) == true);
 
@@ -186,7 +187,12 @@ public sealed class OfficialSiteUpdateProvider(HttpClient httpClient, OfficialSi
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(VersionAttemptTimeout);
-            try { return await ReadAsync(recipe.VersionUrl, deadline.Token); }
+            try
+            {
+                return recipe.VersionFromRedirect
+                    ? await ResolveRedirectAsync(recipe.VersionUrl, deadline.Token)
+                    : await ReadAsync(recipe.VersionUrl, deadline.Token);
+            }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 if (attempt == 1) throw new TimeoutException();
@@ -194,12 +200,26 @@ public sealed class OfficialSiteUpdateProvider(HttpClient httpClient, OfficialSi
         }
     }
 
-    private async Task<string> ReadAsync(string url, CancellationToken cancellationToken)
+    private HashSet<string> BuildAllowedMetadataHosts()
     {
         var allowed = new HashSet<string>(recipe.AllowedHosts, StringComparer.OrdinalIgnoreCase);
         foreach (var configured in new[] { recipe.VersionUrl, recipe.DownloadPageUrl, recipe.HashUrl })
             if (Uri.TryCreate(configured, UriKind.Absolute, out var origin) && ScopedUpdateHttp.IsPublicHttps(origin))
                 allowed.Add(origin.IdnHost);
+        return allowed;
+    }
+
+    private async Task<string> ResolveRedirectAsync(string url, CancellationToken cancellationToken)
+    {
+        var allowed = BuildAllowedMetadataHosts();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            throw new HttpRequestException("The update metadata URL is not an absolute address.");
+        return (await ScopedUpdateHttp.ResolveRedirectAsync(httpClient, uri, allowed, cancellationToken)).AbsoluteUri;
+    }
+
+    private async Task<string> ReadAsync(string url, CancellationToken cancellationToken)
+    {
+        var allowed = BuildAllowedMetadataHosts();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             throw new HttpRequestException("The update metadata URL is not an absolute address.");
         using var response = await ScopedUpdateHttp.GetAsync(httpClient, uri, allowed, cancellationToken);
