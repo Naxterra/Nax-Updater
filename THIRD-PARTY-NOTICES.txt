@@ -1,6 +1,6 @@
 THIRD-PARTY NOTICES
 
-Nax-Updater is licensed under the Nax Source-Available License 1.0 (see LICENSE). The release builds of Nax-Updater contain the third-party components listed below. Their license texts and notices are reproduced here as section 8 of that license requires. Each text was taken from the component's own package.
+Nax-Updater is licensed under the Nax Source-Available License 1.1 (see LICENSE). The release builds of Nax-Updater contain the third-party components listed below. Their license texts and notices are reproduced here as section 8 of that license requires. Each text was taken from the component's own package.
 
 The list was derived from the files of the published, self-contained x64 build: the dependency manifest Nax-Updater.deps.json and the files next to Nax-Updater.exe. Build-time tools, test frameworks and installer tooling are not part of the shipped files and are not listed.
 
