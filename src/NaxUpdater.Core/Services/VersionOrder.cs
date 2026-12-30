@@ -106,8 +106,15 @@ public static partial class VersionOrder
         var match = CoreRegex().Match(value);
         if (!match.Success) return null;
         var core = match.Groups["core"].Value.Split(['.', ','], StringSplitOptions.TrimEntries).ToList();
-        // Text in parentheses ("(64-bit)", a build number) describes the release, not its order.
-        var suffix = ParenthesesRegex().Replace(match.Groups["suffix"].Value, " ").Trim().TrimStart('-', '.', '_').Trim();
+        var rawSuffix = match.Groups["suffix"].Value;
+        // A leading parenthesized numeric build such as "7.3.0 (55624)" or "1.1 (Build 140)"
+        // orders builds within the same release, while descriptive notes like "(64-bit)" do not.
+        if (ParenthesizedBuildRegex().Match(rawSuffix) is { Success: true } buildMatch)
+        {
+            core.Add(buildMatch.Groups["build"].Value);
+            rawSuffix = rawSuffix[buildMatch.Length..];
+        }
+        var suffix = ParenthesesRegex().Replace(rawSuffix, " ").Trim().TrimStart('-', '.', '_').Trim();
         if (suffix.Length == 0 || suffix.Equals("esr", StringComparison.OrdinalIgnoreCase) ||
             suffix.StartsWith("build", StringComparison.OrdinalIgnoreCase))
             return (core.ToArray(), SuffixKind.Release, null);
@@ -222,6 +229,8 @@ public static partial class VersionOrder
     // "24.1.2" is the same date as "24.01.02", so both order the same way against "231105".
     [GeneratedRegex(@"^(\d{2})\.(\d{1,2})\.(\d{1,2})(?:\.0)?$", RegexOptions.CultureInvariant)]
     private static partial Regex DottedReleaseDateRegex();
+    [GeneratedRegex(@"^\s*\((?:build\s+)?(?<build>\d+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ParenthesizedBuildRegex();
     [GeneratedRegex(@"\([^)]*\)", RegexOptions.CultureInvariant)]
     private static partial Regex ParenthesesRegex();
 }

@@ -26,6 +26,7 @@ internal static class SecurityHardeningRegression
         await silent_bootstrapper_installer_waits_for_spawned_child_installer_processes(assert, fixture);
         await store_queue_apply_falls_back_to_restart_when_start_query_times_out(assert);
         await epic_games_official_redirect_recipe_resolves_per_user_updates_and_rejects_untrusted_redirects(assert);
+        parenthesized_numeric_build_orders_same_release_builds_and_keeps_descriptive_notes_ignored(assert);
     }
 
     private static void programdata_protected_subfolder_is_accepted_despite_ancestor_write_attributes(
@@ -596,6 +597,28 @@ internal static class SecurityHardeningRegression
         var noRedirect = await new OfficialSiteUpdateProvider(noRedirectHttp, recipe).CheckAsync(perUserApp, CancellationToken.None);
         assert(noRedirect.Status == UpdateStatus.Error,
             $"Non-redirect response on VersionFromRedirect recipe must fail closed, got {noRedirect.Status}.");
+    }
+
+    private static void parenthesized_numeric_build_orders_same_release_builds_and_keeps_descriptive_notes_ignored(Action<bool, string> assert)
+    {
+        assert(VersionOrder.Compare("7.3.0 (55624)", "7.3.0 (55563)") > 0 &&
+               VersionOrder.Compare("7.3.0 (55563)", "7.3.0 (55624)") < 0 &&
+               VersionOrder.Compare("7.3.0 (55624)", "7.3.0.55563") > 0 &&
+               VersionOrder.Compare("7.3.0 (55624)", "7.3.0.55624") == 0 &&
+               VersionOrder.Compare("1.1 (Build 141)", "1.1 (Build 140)") > 0 &&
+               VersionOrder.Compare("1.8 (build 1126) stable", "1.8 (build 1125) stable") > 0,
+            "Parenthesized numeric builds did not order builds within the same release or match dotted 4-part PE versions.");
+
+        assert(VersionOrder.Compare("6.2.11 (52896)", "6.2.11") > 0 &&
+               VersionOrder.IsSameReleasePrefix("6.2.11", "6.2.11 (52896)"),
+            "An installed parenthesized build must not be older than its 3-part release and must still match IsSameReleasePrefix.");
+
+        assert(VersionOrder.Compare("1.2.3 (64-bit)", "1.2.3") == 0 &&
+               VersionOrder.Compare("10.0.26100.9626 (WinBuild.160101.0800)", "10.0.26100.9626") == 0 &&
+               VersionOrder.Compare("2.13.2 (07-06-2024)", "2.13.2") == 0 &&
+               VersionOrder.Compare("14.0.7.310(C233)", "14.0.7.310") == 0 &&
+               VersionOrder.Compare("7.3.0 (55624)-beta1", "7.3.0 (55624)") < 0,
+            "Descriptive parenthesized notes were not ignored or a prerelease after a parenthesized build was not ordered older.");
     }
 
     private sealed class TimeoutStartQueueClient : INativeStoreUpdateClient, INativeStoreUpdateItem

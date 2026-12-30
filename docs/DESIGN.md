@@ -1,6 +1,6 @@
 # Nax-Updater design
 
-Current as of 0.17.91. Updated with every release; the reasons behind each rule are in [DECISIONS.md](DECISIONS.md).
+Current as of 0.17.93. Updated with every release; the reasons behind each rule are in [DECISIONS.md](DECISIONS.md).
 
 ## Goal
 
@@ -102,7 +102,7 @@ Payload downloads use a dedicated transport with automatic redirects disabled. E
 
 A same-version repair (Chocolatey reinstalling a version that was installed outside it, so its record catches up) is proven only by a successful execution and matching Chocolatey records, never by the unchanged application version. A Chocolatey wrapper route names both the package it runs (`nodejs 9.0.0`) and the payload the application belongs to (`nodejs.install 2.0.0`); both records are checked afterwards.
 
-Versions are compared by their numbers first. With equal numbers, only a known prerelease word (alpha, beta, rc, preview, dev, nightly and similar, or `a`, `b`, `m` followed by a number of one or two digits) makes a version older than the release. The unmistakable words (alpha, beta, rc, candidate, preview, prealpha, nightly, snapshot, canary, CTP) count wherever they stand after the numbers, so "3.0 Release Candidate 1" and "1.2.3-x64-beta1" are prereleases. Three or more digits after a single letter are a build number ("1.2.3 b456") and do not change the order. A single letter or a patch word with a number ("7.1a", "3.0 SP1", "9.0u1") makes it newer. Any other text after the numbers, including text in parentheses, does not change the order, so an installed "2.6.12-I001" is not older than "2.6.12". Chocolatey package IDs and versions are accepted for the elevated command only when they consist of the characters of NuGet IDs and versions; a value that ends in a line feed is refused, as it is for WinGet.
+Versions are compared by their numbers first, including a leading parenthesized numeric build such as "7.3.0 (55624)" or "1.1 (Build 140)" so builds within the same release order consistently against both parenthesized and 4-part dotted PE versions. With equal numbers, only a known prerelease word (alpha, beta, rc, preview, dev, nightly and similar, or `a`, `b`, `m` followed by a number of one or two digits) makes a version older than the release. The unmistakable words (alpha, beta, rc, candidate, preview, prealpha, nightly, snapshot, canary, CTP) count wherever they stand after the numbers, so "3.0 Release Candidate 1" and "1.2.3-x64-beta1" are prereleases. Three or more digits after a single letter are a build number ("1.2.3 b456") and do not change the order. A single letter or a patch word with a number ("7.1a", "3.0 SP1", "9.0u1") makes it newer. Any other text after the numbers, including descriptive text in parentheses such as "(64-bit)" or "(WinBuild.160101.0800)", does not change the order, so an installed "2.6.12-I001" is not older than "2.6.12". Chocolatey package IDs and versions are accepted for the elevated command only when they consist of the characters of NuGet IDs and versions; a value that ends in a line feed is refused, as it is for WinGet.
 
 Exceptions, each modelled explicitly in the plan:
 
